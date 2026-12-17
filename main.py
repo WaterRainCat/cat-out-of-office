@@ -25,13 +25,29 @@ MAX_CHARS = 200
 
 
 def validate(line: str) -> None:
-    """Reject anything the gate would refuse, before writing."""
+    """Reject anything the gate would refuse, before writing.
+
+    Error messages name the exact problem (and, where useful, the
+    offending position) so a failed run is debuggable from stderr
+    alone, without re-reading the entry text.
+    """
     if not line or not line.strip():
-        raise ValueError("entry must not be empty or only whitespace")
+        raise ValueError(
+            f"entry must not be empty or only whitespace "
+            f"(got {len(line)} character(s), all whitespace)"
+        )
     if "\n" in line or "\r" in line:
-        raise ValueError("entry must be a single line")
-    if any(ord(ch) < 0x20 for ch in line):
-        raise ValueError("entry must not contain control characters")
+        raise ValueError(
+            "entry must be a single line "
+            f"(found {line.count(chr(10))} newline(s) and "
+            f"{line.count(chr(13))} carriage return(s))"
+        )
+    for index, ch in enumerate(line):
+        if ord(ch) < 0x20:
+            raise ValueError(
+                f"entry must not contain control characters "
+                f"(found U+{ord(ch):04X} at position {index})"
+            )
     if len(line) > MAX_CHARS:
         raise ValueError(
             f"entry is {len(line)} characters, over the {MAX_CHARS} limit"
@@ -56,8 +72,23 @@ def main() -> int:
         return 1
 
     target = output_path()
+    # OUTPUT_PATH may point at a bare filename (no directory part) or
+    # into a directory that does not exist yet; abspath normalises the
+    # former to the cwd so makedirs always gets a real directory.
+    if os.path.isdir(target):
+        print(f"error: output path is a directory: {target}", file=sys.stderr)
+        return 1
     out_dir = os.path.dirname(os.path.abspath(target))
-    os.makedirs(out_dir, exist_ok=True)
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+    except OSError as exc:
+        # e.g. a path component exists as a regular file, or the
+        # parent is not writable: report it instead of a traceback.
+        print(
+            f"error: cannot create output directory {out_dir}: {exc}",
+            file=sys.stderr,
+        )
+        return 1
 
     # Atomic write: temp file in the same directory, then replace.
     fd, tmp = tempfile.mkstemp(dir=out_dir, prefix=".entry-", suffix=".tmp")
